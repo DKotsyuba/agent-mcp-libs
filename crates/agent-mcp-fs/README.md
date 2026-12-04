@@ -111,3 +111,17 @@ random staging names internally.
 An existing input must keep producing the same output. Behaviour changes
 require a new major version. New functions require a minor version.
 Documentation and internal fixes are patch releases.
+
+## Adoption conditions (independent review, 2026-12-04)
+
+The crate itself fails closed; these findings are about replacing service call sites one-for-one. Each service adoption must
+handle its rows and add the named compatibility test before switching a call site.
+
+| Service | Condition before adopting |
+| --- | --- |
+| Pool | The startup sweep (`completion_key.rs`) must recognise and remove the crate's `.agent-mcp-<hex>` staging files under its store lock; keep the early `Conflict` vs late `Unavailable` distinction; confirm exclusive rename on the state filesystem; `ExactPrivate` refuses today's accepted 02700 (setgid) dirs; keep the configured-UID gate; keep `Fault::Invalid` (overflow) vs `Fault::Unavailable` (I/O) for bounded reads. |
+| Run | `CreateOrRepair` opens the directory before `fchmod`, so it cannot repair a mode 0000/0300 home the old pathname `chmod` could: keep the legacy repair or document a pre-migration repair; map the new `Unsupported` kind (wrapped `ENOSYS`/`EOPNOTSUPP`) as well as raw `EINVAL`; policy writes now fsync the parent and may fail after publication: reconcile or keep the old contract. |
+| Bridge | Lifecycle and cold registry check the real UID (`config::own_uid`); the crate checks the effective UID: adopt only where they are proven equal. PID-record writes now fsync the parent; a sync error after rename must not kill the child (keep the old contract or distinguish post-publication errors). |
+| Quota | Keep the `socket_publish_failed` mapping and the absent-ledger `AlreadyExists` behaviour through an adapter; stage, revalidate, publish and sync relative to the same checked parent. Bounded read keeps its local oversize diagnostic. |
+| Stats | `ExactPrivate` refuses 02700 dirs accepted today; keep the fixed outer error strings. |
+| All | The crate refuses symlinks in every ancestor; originals allowed trusted intermediate aliases (for example macOS `/var` -> `/private/var`). Resolve pre-established trusted aliases first or keep the legacy helper there. Owner-bit-masking umasks change effective modes of written files versus the old umask-filtered writers. |

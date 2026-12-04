@@ -1,0 +1,16 @@
+# Scratch and build output
+.scratch/
+target/
+
+# rustfmt backups
+**/*.rs.bk
+
+# Editor and OS files
+.idea/
+.vscode/
+.DS_Store
+
+# Local secrets
+.env
+.env.*
+!.env.example

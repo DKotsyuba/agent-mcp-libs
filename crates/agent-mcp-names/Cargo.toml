@@ -1,0 +1,15 @@
+[package]
+name = "agent-mcp-names"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Stable generated display names shared by the agent-mcp services"
+readme = "README.md"
+
+[dependencies]
+sha2 = "0.10"
+
+[lints]
+workspace = true

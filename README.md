@@ -1,0 +1,44 @@
+# agent-mcp-libs
+
+Shared libraries for the agent-mcp stack: small, independent Rust crates. Nothing
+is published to a registry; services depend on a crate by git tag. CI only runs
+the checks.
+
+| Crate | Tag | Purpose |
+| --- | --- | --- |
+| [`agent-mcp-names`](crates/agent-mcp-names) | `names-vX.Y.Z` | Stable generated display names shared by Run, Pool and Bridge |
+
+## Use
+
+```toml
+[dependencies]
+agent-mcp-names = { git = "https://github.com/DKotsyuba/agent-mcp-libs", tag = "names-v0.1.0" }
+```
+
+## Develop
+
+Rust 1.98.1 (pinned in `rust-toolchain.toml`), `cargo-nextest` and `cargo-deny`
+for the full gate.
+
+```sh
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo nextest run --no-fail-fast
+cargo test --doc
+RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps
+cargo deny check
+```
+
+## Rules
+
+- Each crate has its own version and is tagged `<crate-short>-vX.Y.Z` on `main`.
+- Compatibility is per crate and stated in its README; the default is: never
+  change an output for an existing input, and any behaviour change is a new major.
+- Dependencies stay minimal and match the versions the stack already uses.
+
+See [AGENTS.md](AGENTS.md) for how to add a crate and [CHANGELOG.md](CHANGELOG.md)
+for releases.
+
+## License
+
+[MIT](LICENSE)

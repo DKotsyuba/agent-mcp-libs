@@ -1,0 +1,33 @@
+[workspace]
+members = ["crates/agent-mcp-names"]
+resolver = "3"
+
+# Each crate carries its own version and is tagged as `<crate-short>-vX.Y.Z`;
+# there is no shared workspace version.
+[workspace.package]
+edition = "2024"
+rust-version = "1.98.1"
+license = "MIT"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+unsafe_op_in_unsafe_fn = "deny"
+missing_docs = "deny"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "deny"
+dbg_macro = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+print_stdout = "deny"
+todo = "deny"
+unimplemented = "deny"
+
+# Backtraces keep file/line; dependencies carry no debug info. This keeps test
+# binaries small and links fast.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

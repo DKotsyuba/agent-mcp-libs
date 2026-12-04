@@ -1,0 +1,17 @@
+[package]
+name = "agent-mcp-presentation"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Compact MCP text presentation shared by the agent-mcp services"
+readme = "README.md"
+
+[dependencies]
+minijinja = { version = "=2.24.0", default-features = false, features = ["serde", "fuel"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[lints]
+workspace = true

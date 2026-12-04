@@ -14,6 +14,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "agent-mcp-fs"
+version = "0.1.0"
+dependencies = [
+ "getrandom",
+ "rustix",
+ "tempfile",
+]
+
+[[package]]
 name = "agent-mcp-names"
 version = "0.1.0"
 dependencies = [

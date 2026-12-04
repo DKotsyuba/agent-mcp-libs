@@ -8,7 +8,7 @@ Use as a git dependency, pinned to a tag:
 
 ```toml
 [dependencies]
-agent-mcp-names = { git = "https://github.com/DKotsyuba/agent-mcp-libs", tag = "names-v0.1.0" }
+agent-mcp-names = { git = "https://github.com/DKotsyuba/agent-mcp-libs", rev = "e9363cfea62b7930267d64bd30245969fb9a88d7" } # tag names-v0.1.0
 ```
 
 ## API

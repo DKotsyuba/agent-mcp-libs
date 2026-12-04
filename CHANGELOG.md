@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## presentation-v0.1.0 — 2026-12-04
+
+First release of `agent-mcp-presentation` (crate version 0.1.0). It is the
+`mcp-presentation` crate copied into Pool, Quota, Stats and the service
+template, unchanged; the services switch to it with import changes only.
+
+### Added
+
+- `Renderer`: `identity(product, version, qualification)`, `invalid_arguments()`, `jobs_json(raw)` and `acknowledgement(&MutationReceipt)`, each returning a `TextReply` bounded by `MAX_TEXT_BYTES`.
+- `MutationReceipt`, `Reference`, `PresentationError`, `json_bool_formatter`, `MAX_SOURCE_BYTES` and `MAX_PAGE_ROWS`.
+- The 26 contract tests of the service copies, with their snapshot fixtures, and the `render_page` example.
+
 ## names-v0.1.0 — 2026-12-04
 
 First release of `agent-mcp-names` (crate version 0.1.0).

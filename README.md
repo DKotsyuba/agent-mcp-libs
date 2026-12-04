@@ -7,13 +7,17 @@ the checks.
 | Crate | Tag | Purpose |
 | --- | --- | --- |
 | [`agent-mcp-names`](crates/agent-mcp-names) | `names-vX.Y.Z` | Stable generated display names shared by Run, Pool and Bridge |
+| [`agent-mcp-presentation`](crates/agent-mcp-presentation) | `presentation-vX.Y.Z` | Bounded templated MCP text replies shared by Pool, Quota, Stats and the service template |
 
 ## Use
 
 ```toml
 [dependencies]
-agent-mcp-names = { git = "https://github.com/DKotsyuba/agent-mcp-libs", tag = "names-v0.1.0" }
+agent-mcp-names = { git = "https://github.com/DKotsyuba/agent-mcp-libs", rev = "e9363cfea62b7930267d64bd30245969fb9a88d7" } # tag names-v0.1.0
 ```
+
+Pin by `rev` (the commit the tag points to) and keep the tag in a comment; consumers
+enforce `required-git-spec = "rev"` in `deny.toml`.
 
 ## Develop
 

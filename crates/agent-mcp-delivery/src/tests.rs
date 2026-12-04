@@ -721,3 +721,102 @@ fn install_and_rollback_under_umask_077() {
         );
     }
 }
+
+/// Checks the launcher staging directory under a permissive process umask.
+#[cfg(unix)]
+#[test]
+fn launcher_stage_is_private_under_umask_000() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+
+    const CHILD: &str = "DELIVERY_TEST_PRIVATE_STAGE_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let status = Command::new("/bin/sh")
+            .args([
+                "-c",
+                "umask 000; exec \"$1\" --exact tests::launcher_stage_is_private_under_umask_000",
+                "sh",
+            ])
+            .arg(std::env::current_exe().unwrap())
+            .env(CHILD, "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    let bin = tempfile::tempdir().unwrap();
+    let stage = launcher_stage(bin.path()).unwrap();
+    let mode = fs::metadata(stage.path()).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o700);
+}
+
+/// Concurrent first installs must acquire the same lock inode.
+#[cfg(unix)]
+#[test]
+fn concurrent_layout_creation_keeps_one_lock_inode() {
+    use std::os::unix::fs::MetadataExt;
+    use std::sync::Barrier;
+
+    let t = tempfile::tempdir().unwrap();
+    let home = t.path().join("home");
+    private_dir(&home, true).unwrap();
+    private_dir(&home.join("standalone"), true).unwrap();
+    let start = Barrier::new(2);
+    let acquire = || {
+        start.wait();
+        let (_, lock) = layout(&home, true, false).unwrap();
+        lock.metadata().unwrap().ino()
+    };
+    let (a, b) = std::thread::scope(|scope| {
+        let a = scope.spawn(acquire);
+        let b = acquire();
+        (a.join().unwrap(), b)
+    });
+    assert_eq!(a, b);
+}
+
+/// A failed restore leaves the previous launcher accessible at the reported path.
+#[cfg(unix)]
+#[test]
+fn failed_launcher_restore_retains_backup() {
+    let bin = tempfile::tempdir().unwrap();
+    let stage = launcher_stage(bin.path()).unwrap();
+    let backup = stage.path().join("previous-launcher");
+    fs::write(&backup, b"old launcher").unwrap();
+    let blocked = bin.path().join("launcher");
+    fs::create_dir(&blocked).unwrap();
+    let publication = std::io::Error::other("test current publication failure");
+    let error = restore_launcher(stage, &blocked, Some(&backup), publication)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("test current publication failure"));
+    assert!(error.contains(backup.to_str().unwrap()));
+    assert_eq!(fs::read(backup).unwrap(), b"old launcher");
+}
+
+/// An interrupted first install can republish the launcher at the established schema.
+#[cfg(unix)]
+#[test]
+fn first_install_recovers_after_current_publication() {
+    let t = tempfile::tempdir().unwrap();
+    let home = t.path().join("home");
+    let bin = t.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    let bundle = fixture(t.path(), "0.1.0", 23);
+    install(&bundle, &home, &bin).unwrap();
+    let launcher = bin.join(POOL.product);
+    fs::remove_file(&launcher).unwrap();
+
+    let older = fixture(t.path(), "0.2.0", 22);
+    assert_eq!(
+        install(&older, &home, &bin).unwrap_err().to_string(),
+        "release predates the state schema already in use"
+    );
+    assert!(!launcher.exists());
+    install(&bundle, &home, &bin).unwrap();
+    assert!(launcher.is_file());
+    assert_eq!(
+        fs::read_link(home.join("standalone/current")).unwrap(),
+        Path::new("releases/0.1.0")
+    );
+}

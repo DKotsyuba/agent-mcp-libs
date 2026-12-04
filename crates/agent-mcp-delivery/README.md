@@ -50,9 +50,13 @@ stateless and uses schema 1 if configured for local state.
 | Repository | `current_state_schema` | `product` | `target` at installation | `respect_executable_umask` | `recreate_missing_lock` |
 | --- | ---: | --- | --- | --- | --- |
 | agent-pool | 23 | `env!("CARGO_PKG_NAME")` | Existing `installation_target()` | `true` | `false` |
-| agent-quota | 1 | `env!("CARGO_PKG_NAME")` | Running binary's target (macOS arm64 or Linux x86_64 in the bootstrap) | `false` | `true` |
-| agent-stats | 1 | `env!("CARGO_PKG_NAME")` | Running binary's target (macOS arm64 in the bootstrap) | `false` | `true` |
-| agent-mcp-template scaffold | 1 | Generated package name via `env!("CARGO_PKG_NAME")` | Running binary's target (macOS arm64 in the scaffold bootstrap) | `false` | `true` |
+| agent-quota | 1 | `env!("CARGO_PKG_NAME")` | Running binary's target (macOS arm64 or Linux x86_64 in the bootstrap) | `false` | `false` by default |
+| agent-stats | 1 | `env!("CARGO_PKG_NAME")` | Running binary's target (macOS arm64 in the bootstrap) | `false` | `false` by default |
+| agent-mcp-template scaffold | 1 | Generated package name via `env!("CARGO_PKG_NAME")` | Running binary's target (macOS arm64 in the scaffold bootstrap) | `false` | `false` by default |
+
+Treat lock recreation as a per-recovery decision for every consumer. Set
+`recreate_missing_lock` to `true` for that recovery only after ruling out
+holders of the old lock inode.
 
 | Repository | Old call → new call |
 | --- | --- |
@@ -83,14 +87,17 @@ Pass the product ceiling to release observer validation too, including Pool's
 - Check ownership and exact mode 0700 on the home, `standalone`, and
   `standalone/releases` directories. Quiesce installers and verify the layout
   before correcting drift on those directories. Newly created layout
-  directories are normalized to 0700, including under setgid parents.
+  directories are normalized to 0700, including under setgid parents. An
+  interruption before normalization can leave the inherited setgid bit.
+  After verifying ownership and quiescing installers, restore exact mode
+  0700 on the affected layout directories before retrying.
 - Confirm `standalone/install.lock` is a regular file readable and writable
   by the installer. Legacy 0644 locks are accepted and new locks use 0600.
   Keep the lock pathname in place during use. Before recreating an absent
-  lock, confirm that no installer holds the former inode. Pool operators can
-  then exclusively create a regular 0600 lock. Quota, Stats and scaffold can
-  use the recovery option under the same condition. Resolve unexpected lock
-  types after verifying ownership and quiescing installers.
+  lock, confirm that no installer holds the former inode. Then use the
+  recovery option for that operation or exclusively create a regular 0600
+  lock. Resolve unexpected lock types after verifying ownership and
+  quiescing installers.
 - Verify that `current` is a symlink to `releases/<version>`, that retained
   inventories match their manifests and paths, and that the product, target
   and schemas match the intended install. Use a separate trusted layout for a
@@ -101,12 +108,21 @@ Pass the product ceiling to release observer validation too, including Pool's
 - A missing `current` blocks rollback and any install with an existing
   release inventory. State may already have migrated. Restore the relative
   pointer to the trusted previously active release based on deployment and
-  state records before retrying. An empty inventory permits a first install.
+  state records before retrying. Clearing both the release inventory and
+  `current` makes delivery treat the home as fresh. The operator is
+  responsible for ensuring that any remaining application state is compatible
+  with the next release.
 - An activation failure during an upgrade can leave a verified inactive
   release for retry. A process killed during a first install can leave a
   release before `current` is published. If deployment records establish
   that activation never occurred and no release ever used this layout's
   state, move the inactive release out of the inventory before retrying.
+  A first install can also be interrupted after publishing `current` and
+  before publishing the launcher. The schema recorded by `current` already
+  sets the floor. Verify its target and retry with the same trusted bundle
+  or a compatible bundle at that schema or higher to publish the launcher.
+  If launcher restoration fails, the error gives the retained backup path
+  for operator recovery.
   Interrupted staging can leave uniquely named temporary paths. Inspect
   them after quiescing installers before cleaning them up.
 

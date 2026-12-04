@@ -280,29 +280,40 @@ fn layout(home: &Path, create: bool, recreate_missing_lock: bool) -> Result<(Pat
     private_dir(&base, create)?;
     let releases = base.join("releases");
     let lock_path = base.join("install.lock");
-    if !entry_exists(&lock_path)? {
+    let open_existing = || -> Result<File> {
+        regular(&lock_path)?;
+        Ok(OpenOptions::new().read(true).write(true).open(&lock_path)?)
+    };
+    let file = if entry_exists(&lock_path)? {
+        open_existing()?
+    } else {
         if !recreate_missing_lock
             && (!create || entry_exists(&releases)? || entry_exists(&base.join("current"))?)
             && !entry_exists(&lock_path)?
         {
             return Err("existing installation lock missing; check for holders of the old lock before recovery".into());
         }
-        // Publish a usable inode in one operation. An existing pathname is never replaced.
-        let lock = tempfile::NamedTempFile::new_in(&base)?;
+        // Exclusive creation never replaces an existing lock inode.
+        let mut options = OpenOptions::new();
+        options.read(true).write(true).create_new(true);
         #[cfg(unix)]
         {
-            use std::os::unix::fs::PermissionsExt;
-            lock.as_file()
-                .set_permissions(fs::Permissions::from_mode(0o600))?;
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
         }
-        match fs::hard_link(lock.path(), &lock_path) {
-            Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        match options.open(&lock_path) {
+            Ok(file) => {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    file.set_permissions(fs::Permissions::from_mode(0o600))?;
+                }
+                file
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => open_existing()?,
             Err(e) => return Err(e.into()),
         }
-    }
-    regular(&lock_path)?;
-    let file = OpenOptions::new().read(true).write(true).open(lock_path)?;
+    };
     FileExt::lock_exclusive(&file)?;
     private_dir(&releases, create)?;
     Ok((base, file))
@@ -312,6 +323,44 @@ fn layout(home: &Path, create: bool, recreate_missing_lock: bool) -> Result<(Pat
 fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
+/// Creates launcher staging with owner-only access from the initial mkdir.
+#[cfg(unix)]
+fn launcher_stage(bin_dir: &Path) -> std::io::Result<tempfile::TempDir> {
+    use std::os::unix::fs::PermissionsExt;
+    tempfile::Builder::new()
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in(bin_dir)
+}
+
+/// Restores the previous launcher after a failed current update, retaining the backup on error.
+#[cfg(unix)]
+fn restore_launcher(
+    stage: tempfile::TempDir,
+    launcher: &Path,
+    backup: Option<&Path>,
+    publication: std::io::Error,
+) -> Result<()> {
+    let restored = match backup {
+        Some(path) => fs::rename(path, launcher),
+        None => fs::remove_file(launcher),
+    };
+    if let Err(cleanup) = restored {
+        if let Some(path) = backup {
+            let _retained_stage = stage.keep();
+            return Err(format!(
+                "current publication failed: {publication}; could not restore launcher: {cleanup}; backup retained at {}",
+                path.display()
+            )
+            .into());
+        }
+        return Err(format!(
+            "current publication failed: {publication}; could not remove new launcher: {cleanup}"
+        )
+        .into());
+    }
+    Err(publication.into())
+}
+
 #[cfg(unix)]
 /// Publishes the launcher and current link after verifying the previous release.
 fn activate(
@@ -387,7 +436,7 @@ fn activate(
         shell_quote(base.to_str().ok_or("non-UTF8 installation path")?),
         manifest.binary
     );
-    let launcher_stage = tempfile::tempdir_in(bin_dir)?;
+    let launcher_stage = launcher_stage(bin_dir)?;
     let temp_launcher = launcher_stage.path().join("launcher");
     let mut file = create_new_file(&temp_launcher, 0o755)?;
     file.write_all(body.as_bytes())?;
@@ -413,22 +462,19 @@ fn activate(
             return Err(error.into());
         }
     } else {
-        // Keep the previous launcher inode until the current link commits.
+        // Keep a copy of the previous launcher until the current link commits.
         let backup = launcher_stage.path().join("previous-launcher");
         if replace_launcher {
-            fs::hard_link(&launcher, &backup)?;
+            fs::copy(&launcher, &backup)?;
         }
         fs::rename(&temp_launcher, &launcher)?;
         if let Err(error) = fs::rename(&next, &current) {
-            let restore = if replace_launcher {
-                fs::rename(&backup, &launcher)
-            } else {
-                fs::remove_file(&launcher)
-            };
-            if let Err(cleanup) = restore {
-                return Err(format!("current publication failed: {error}; could not restore launcher state: {cleanup}").into());
-            }
-            return Err(error.into());
+            return restore_launcher(
+                launcher_stage,
+                &launcher,
+                replace_launcher.then_some(backup.as_path()),
+                error,
+            );
         }
     }
     Ok(())

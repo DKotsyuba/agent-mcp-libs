@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/agent-mcp-delivery", "crates/agent-mcp-names", "crates/agent-mcp-presentation"]
+members = ["crates/agent-mcp-delivery", "crates/agent-mcp-names", "crates/agent-mcp-presentation", "crates/agent-mcp-xtask"]
 resolver = "3"
 
 # Each crate carries its own version and is tagged as `<crate-short>-vX.Y.Z`;

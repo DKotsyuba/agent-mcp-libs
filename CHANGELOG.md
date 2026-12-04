@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## xtask-v0.1.0 — 2026-12-04
+
+First release of `agent-mcp-xtask`, shared by Pool, Quota, Stats and the service
+template. It provides workspace discovery, scrubbed command helpers, test scratch
+and gate checks, managed-tree checks and pure release text helpers. Product
+command sequences stay in their respective xtasks.
+
 ## delivery-v0.1.0 — 2026-12-04
 
 First release of `agent-mcp-delivery` (crate version 0.1.0). It consolidates

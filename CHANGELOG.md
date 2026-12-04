@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## delivery-v0.1.0 — 2026-12-04
+
+First release of `agent-mcp-delivery` (crate version 0.1.0). It consolidates
+the delivery libraries from Pool, Quota, Stats and the service template.
+
+### Added
+
+- Single-binary manifest validation, SHA-256 verification and bundle packaging.
+- Locked installation and rollback with explicit product, target, schema
+  ceiling and executable permission policy.
+- Tests from the service copies and coverage of the caller-specific policies.
+
 ## presentation-v0.1.0 — 2026-12-04
 
 First release of `agent-mcp-presentation` (crate version 0.1.0). It is the

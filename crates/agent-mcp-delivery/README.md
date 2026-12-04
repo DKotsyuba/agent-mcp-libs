@@ -20,15 +20,24 @@ agent-mcp-delivery = { git = "https://github.com/DKotsyuba/agent-mcp-libs", rev 
 - `install(bundle, home, bin_dir, options)` stages an immutable version and
   activates it. `use_version(home, bin_dir, version, options)` selects a retained
   version. `InstallOptions` carries the expected product and target, the schema
-  ceiling and the executable permission policy. The home and bin directory
+  ceiling, executable permission policy and missing-lock recovery policy. The home and bin directory
   paths must be absolute, and the launcher directory must already exist.
 
 Install and rollback use Unix launchers. Installation creates private 0700
 layout directories and takes an exclusive lock. Activation resolves a single
 retained release, verifies its identity and inventory, and refuses a downgrade
-below the schema advertised by the active release. Product state migration is
-the application's responsibility. Paths should be under directories controlled
-by the caller to prevent concurrent changes by other users.
+below the schema advertised by the active release. A retained executable must
+have owner read and execute permission. Product state migration is the
+application's responsibility.
+
+## Trust model
+
+Run delivery as the intended installation owner. Use an owner-controlled home,
+bundle, and launcher directory reached through trusted path ancestors. Keep
+other users and tools from modifying those paths during a delivery operation.
+The lock coordinates cooperating installers. Pathname checks assume those
+paths and their owners are trusted throughout the operation. Authenticate the
+release source before delivery. The digest verifies bytes against the manifest.
 
 ## Migration
 
@@ -38,12 +47,12 @@ stateless manifests and the product's schema into local-state manifests.
 Pool, Quota and Stats use the local-state profile. The scaffold defaults to
 stateless and uses schema 1 if configured for local state.
 
-| Repository | `current_state_schema` | `product` | `target` at installation | `respect_executable_umask` |
-| --- | ---: | --- | --- | --- |
-| agent-pool | 15 | `env!("CARGO_PKG_NAME")` | Existing `installation_target()` | `true` |
-| agent-quota | 1 | `env!("CARGO_PKG_NAME")` | Running binary's target (macOS arm64 or Linux x86_64 in the bootstrap) | `false` |
-| agent-stats | 1 | `env!("CARGO_PKG_NAME")` | Running binary's target (macOS arm64 in the bootstrap) | `false` |
-| agent-mcp-template scaffold | 1 | Generated package name via `env!("CARGO_PKG_NAME")` | Running binary's target (macOS arm64 in the scaffold bootstrap) | `false` |
+| Repository | `current_state_schema` | `product` | `target` at installation | `respect_executable_umask` | `recreate_missing_lock` |
+| --- | ---: | --- | --- | --- | --- |
+| agent-pool | 23 | `env!("CARGO_PKG_NAME")` | Existing `installation_target()` | `true` | `false` |
+| agent-quota | 1 | `env!("CARGO_PKG_NAME")` | Running binary's target (macOS arm64 or Linux x86_64 in the bootstrap) | `false` | `true` |
+| agent-stats | 1 | `env!("CARGO_PKG_NAME")` | Running binary's target (macOS arm64 in the bootstrap) | `false` | `true` |
+| agent-mcp-template scaffold | 1 | Generated package name via `env!("CARGO_PKG_NAME")` | Running binary's target (macOS arm64 in the scaffold bootstrap) | `false` | `true` |
 
 | Repository | Old call → new call |
 | --- | --- |
@@ -53,20 +62,53 @@ stateless and uses schema 1 if configured for local state.
 | agent-mcp-template scaffold | `install(bundle, home, bin)` → `install(bundle, home, bin, options)`; `use_version(home, bin, version)` → `use_version(home, bin, version, options)` |
 | All four | `package(binary, output, manifest)` → `package(binary, output, manifest, schema)`; `verify(bundle)` → `verify(bundle, schema)`; `manifest.validate()` → `manifest.validate(schema)`; `family_delivery::CURRENT_STATE_SCHEMA` → product-local constant. The `Manifest` fields, `digest` and `Result` retain their signatures. |
 
-Pool already required the product and target, exact 0700 layout directories,
-an existing lock for an existing layout, and agreement between retained paths
-and manifest versions. Quota, Stats and the scaffold adopt those checks. Their
-former installers chmodded existing directories and could create layout
-directories and locks during rollback. Existing installations with 0700 layout
-directories and a regular lock can be reused. Pool's newly created lock uses
-0600, while older copies used the default file mode filtered by umask.
+When removing the vendored package, update the delivery test command in each
+consumer. Its `cargo test --frozen -p family-delivery` selector must become a
+test selector for consumer-owned delivery integration tests. Shared unit tests
+run in the library workspace CI.
 
-Pool already exclusively created and bounded staged copies, rechecked the staged
-manifest against the original, and applied the umask to staged executables and
-launchers. All callers get the staging checks. Quota, Stats and the scaffold
-retain their exact 0755 mode for newly staged executables and launchers. Quota
-and Stats have identical delivery sources. The scaffold's implementation was
-equivalent and stored its tests in a more compact form.
+| Consumer | Delivery test command to update |
+| --- | --- |
+| Pool | `xtask/src/main.rs:946` |
+| Quota | `xtask/src/main.rs:884` |
+| Stats | `xtask/src/main.rs:815` |
+| Scaffold | `scaffold/xtask/src/main.rs:636` |
+
+Update any local scripts that select `-p family-delivery` in the same way.
+Pass the product ceiling to release observer validation too, including Pool's
+`xtask/src/release.rs` validation calls.
+
+### Legacy layout preflight and recovery
+
+- Check ownership and exact mode 0700 on the home, `standalone`, and
+  `standalone/releases` directories. Quiesce installers and verify the layout
+  before correcting drift on those directories. Newly created layout
+  directories are normalized to 0700, including under setgid parents.
+- Confirm `standalone/install.lock` is a regular file readable and writable
+  by the installer. Legacy 0644 locks are accepted and new locks use 0600.
+  Keep the lock pathname in place during use. Before recreating an absent
+  lock, confirm that no installer holds the former inode. Pool operators can
+  then exclusively create a regular 0600 lock. Quota, Stats and scaffold can
+  use the recovery option under the same condition. Resolve unexpected lock
+  types after verifying ownership and quiescing installers.
+- Verify that `current` is a symlink to `releases/<version>`, that retained
+  inventories match their manifests and paths, and that the product, target
+  and schemas match the intended install. Use a separate trusted layout for a
+  genuine identity or target change. Restore trusted matching release data if
+  an inventory has drifted. Verify the retained binary against a trusted
+  manifest before restoring missing owner read or execute bits. Pool honors the
+  umask for new binaries and launchers. The other callers request exact 0755.
+- A missing `current` blocks rollback and any install with an existing
+  release inventory. State may already have migrated. Restore the relative
+  pointer to the trusted previously active release based on deployment and
+  state records before retrying. An empty inventory permits a first install.
+- An activation failure during an upgrade can leave a verified inactive
+  release for retry. A process killed during a first install can leave a
+  release before `current` is published. If deployment records establish
+  that activation never occurred and no release ever used this layout's
+  state, move the inactive release out of the inventory before retrying.
+  Interrupted staging can leave uniquely named temporary paths. Inspect
+  them after quiescing installers before cleaning them up.
 
 ## Compatibility
 

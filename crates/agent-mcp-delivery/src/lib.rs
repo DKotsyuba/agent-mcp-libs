@@ -29,6 +29,9 @@ pub struct InstallOptions<'a> {
     /// Honor the process umask for new executables. When false, set the exact
     /// mode to 0755 for compatibility with existing launchers and releases.
     pub respect_executable_umask: bool,
+    /// Allow recovery of a missing lock in an existing release inventory.
+    /// Enable only when no installer can still hold the removed lock inode.
+    pub recreate_missing_lock: bool,
 }
 
 /// The explicit single-binary profile is separate from the older bundle manifest.
@@ -75,6 +78,14 @@ fn regular(path: &Path) -> Result<()> {
         return Err("expected a regular file, not a link".into());
     }
     Ok(())
+}
+/// Checks for any directory entry, including dangling links, and propagates other I/O errors.
+fn entry_exists(path: &Path) -> std::io::Result<bool> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    }
 }
 /// Creates a new file without following an existing destination link.
 fn create_new_file(path: &Path, mode: u32) -> Result<File> {
@@ -225,19 +236,25 @@ pub fn package(
     out.sync_all()?;
     verify(output, current_state_schema)
 }
-/// Ensures a real private directory and returns whether this call created it.
-fn private_dir(path: &Path, create: bool) -> Result<bool> {
-    let (metadata, created) = match fs::symlink_metadata(path) {
-        Ok(metadata) => (metadata, false),
+/// Ensures a real private directory, normalizing the mode of newly created directories.
+fn private_dir(path: &Path, create: bool) -> Result<()> {
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
         Err(e) if create && e.kind() == std::io::ErrorKind::NotFound => {
             #[cfg(unix)]
             {
-                use std::os::unix::fs::DirBuilderExt;
-                fs::DirBuilder::new().mode(0o700).create(path)?;
+                use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+                match fs::DirBuilder::new().mode(0o700).create(path) {
+                    Ok(()) => {
+                        File::open(path)?.set_permissions(fs::Permissions::from_mode(0o700))?
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                    Err(e) => return Err(e.into()),
+                }
             }
             #[cfg(not(unix))]
             fs::create_dir(path)?;
-            (fs::symlink_metadata(path)?, true)
+            fs::symlink_metadata(path)?
         }
         Err(e) => return Err(e.into()),
     };
@@ -251,33 +268,43 @@ fn private_dir(path: &Path, create: bool) -> Result<bool> {
             return Err("installation directory must be private (0700)".into());
         }
     }
-    Ok(created)
+    Ok(())
 }
 /// Opens the layout and holds its exclusive installation lock in the returned file.
-fn layout(home: &Path, create: bool) -> Result<(PathBuf, File)> {
+fn layout(home: &Path, create: bool, recreate_missing_lock: bool) -> Result<(PathBuf, File)> {
     if !home.is_absolute() {
         return Err("installation home must be absolute".into());
     }
     private_dir(home, create)?;
     let base = home.join("standalone");
-    let base_created = private_dir(&base, create)?;
+    private_dir(&base, create)?;
+    let releases = base.join("releases");
     let lock_path = base.join("install.lock");
-    if !base_created {
-        if fs::symlink_metadata(&lock_path).is_err() {
-            return Err("existing installation lock missing or inaccessible; check for an active installer before recovery".into());
+    if !entry_exists(&lock_path)? {
+        if !recreate_missing_lock
+            && (!create || entry_exists(&releases)? || entry_exists(&base.join("current"))?)
+            && !entry_exists(&lock_path)?
+        {
+            return Err("existing installation lock missing; check for holders of the old lock before recovery".into());
         }
-        regular(&lock_path)?;
+        // Publish a usable inode in one operation. An existing pathname is never replaced.
+        let lock = tempfile::NamedTempFile::new_in(&base)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            lock.as_file()
+                .set_permissions(fs::Permissions::from_mode(0o600))?;
+        }
+        match fs::hard_link(lock.path(), &lock_path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e.into()),
+        }
     }
-    let mut options = OpenOptions::new();
-    options.read(true).write(true).create_new(base_created);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let file = options.open(lock_path)?;
+    regular(&lock_path)?;
+    let file = OpenOptions::new().read(true).write(true).open(lock_path)?;
     FileExt::lock_exclusive(&file)?;
-    private_dir(&base.join("releases"), create)?;
+    private_dir(&releases, create)?;
     Ok((base, file))
 }
 /// Quotes one literal shell argument, including any embedded single quotes.
@@ -292,8 +319,16 @@ fn activate(
     manifest: &Manifest,
     bin_dir: &Path,
     options: InstallOptions<'_>,
+    fresh: bool,
 ) -> Result<()> {
-    use std::os::unix::fs::symlink;
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let executable = base
+        .join("releases")
+        .join(&manifest.version)
+        .join(&manifest.binary);
+    if fs::metadata(executable)?.permissions().mode() & 0o500 != 0o500 {
+        return Err("retained executable lacks owner read or execute permission".into());
+    }
     if !bin_dir.is_absolute() {
         return Err("bin directory must be absolute".into());
     }
@@ -302,39 +337,49 @@ fn activate(
     }
     let launcher = bin_dir.join(&manifest.product);
     let marker = format!("#!/bin/sh\n# {} managed launcher v1\n", manifest.product);
-    if fs::symlink_metadata(&launcher).is_ok() {
-        regular(&launcher)?;
-        if fs::metadata(&launcher)?.len() > 8192
-            || !fs::read_to_string(&launcher)?.starts_with(&marker)
-        {
-            return Err("refusing to replace an unmanaged launcher".into());
+    let replace_launcher = match fs::symlink_metadata(&launcher) {
+        Ok(metadata) => {
+            if !metadata.is_file()
+                || metadata.len() > 8192
+                || !fs::read_to_string(&launcher)?.starts_with(&marker)
+            {
+                return Err("refusing to replace an unmanaged launcher".into());
+            }
+            true
         }
-    }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(e) => return Err(e.into()),
+    };
     let current = base.join("current");
-    if let Ok(m) = fs::symlink_metadata(&current) {
-        if !m.file_type().is_symlink() {
-            return Err("current must be a managed symlink".into());
+    match fs::symlink_metadata(&current) {
+        Ok(m) => {
+            if !m.file_type().is_symlink() {
+                return Err("current must be a managed symlink".into());
+            }
+            let previous = fs::read_link(&current)?;
+            let version = previous
+                .strip_prefix("releases")
+                .ok()
+                .and_then(Path::to_str);
+            if !version.is_some_and(component) {
+                return Err("unmanaged current target".into());
+            }
+            let old = verify(&base.join(&previous), options.current_state_schema)?;
+            if previous != Path::new("releases").join(&old.version) {
+                return Err("current path does not match its release manifest".into());
+            }
+            if old.product != manifest.product || old.target != manifest.target {
+                return Err("incompatible previous installation".into());
+            }
+            // Never run an older state schema against newer on-disk state; same or
+            // newer is fine (newer code reads or migrates the older state).
+            if manifest.state_schema < old.state_schema {
+                return Err("release predates the state schema already in use".into());
+            }
         }
-        let previous = fs::read_link(&current)?;
-        let version = previous
-            .strip_prefix("releases")
-            .ok()
-            .and_then(Path::to_str);
-        if !version.is_some_and(component) {
-            return Err("unmanaged current target".into());
-        }
-        let old = verify(&base.join(&previous), options.current_state_schema)?;
-        if previous != Path::new("releases").join(&old.version) {
-            return Err("current path does not match its release manifest".into());
-        }
-        if old.product != manifest.product || old.target != manifest.target {
-            return Err("incompatible previous installation".into());
-        }
-        // Never run an older state schema against newer on-disk state; same or
-        // newer is fine (newer code reads or migrates the older state).
-        if manifest.state_schema < old.state_schema {
-            return Err("release predates the state schema already in use".into());
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && fresh => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(MISSING_CURRENT.into()),
+        Err(e) => return Err(e.into()),
     }
     // Preserve executable identity for every new process; it does not repeatedly resolve current.
     let body = format!(
@@ -342,29 +387,55 @@ fn activate(
         shell_quote(base.to_str().ok_or("non-UTF8 installation path")?),
         manifest.binary
     );
-    let temp_launcher = bin_dir.join(format!(
-        ".{}.install-{}",
-        manifest.product,
-        std::process::id()
-    ));
+    let launcher_stage = tempfile::tempdir_in(bin_dir)?;
+    let temp_launcher = launcher_stage.path().join("launcher");
     let mut file = create_new_file(&temp_launcher, 0o755)?;
     file.write_all(body.as_bytes())?;
-    file.sync_all()?;
     executable_permissions(
         &file,
         options.respect_executable_umask,
         "launcher lacks owner read or execute permission",
     )?;
-    let next = base.join(format!(".current-{}", std::process::id()));
+    file.sync_all()?;
+    let link_stage = tempfile::tempdir_in(base)?;
+    let next = link_stage.path().join("current");
     symlink(Path::new("releases").join(&manifest.version), &next)?;
-    // Both versions use the same target-specific asset name. Existing services are not restarted.
-    fs::rename(&temp_launcher, &launcher)?;
-    fs::rename(&next, current)?;
+    if fresh {
+        // The target must exist before a first launcher can expose it.
+        fs::rename(&next, &current)?;
+        if let Err(error) = fs::rename(&temp_launcher, &launcher) {
+            if let Err(cleanup) = fs::remove_file(&current) {
+                return Err(format!(
+                    "launcher publication failed: {error}; could not remove new current: {cleanup}"
+                )
+                .into());
+            }
+            return Err(error.into());
+        }
+    } else {
+        // Keep the previous launcher inode until the current link commits.
+        let backup = launcher_stage.path().join("previous-launcher");
+        if replace_launcher {
+            fs::hard_link(&launcher, &backup)?;
+        }
+        fs::rename(&temp_launcher, &launcher)?;
+        if let Err(error) = fs::rename(&next, &current) {
+            let restore = if replace_launcher {
+                fs::rename(&backup, &launcher)
+            } else {
+                fs::remove_file(&launcher)
+            };
+            if let Err(cleanup) = restore {
+                return Err(format!("current publication failed: {error}; could not restore launcher state: {cleanup}").into());
+            }
+            return Err(error.into());
+        }
+    }
     Ok(())
 }
 #[cfg(not(unix))]
 /// Reports that managed launchers require Unix.
-fn activate(_: &Path, _: &Manifest, _: &Path, _: InstallOptions<'_>) -> Result<()> {
+fn activate(_: &Path, _: &Manifest, _: &Path, _: InstallOptions<'_>, _: bool) -> Result<()> {
     Err("installer supports Unix only".into())
 }
 /// Refuses a bundle outside the calling product and target before activation.
@@ -375,7 +446,10 @@ fn require_installation_identity(manifest: &Manifest, options: InstallOptions<'_
     Ok(())
 }
 
-/// Install the selected product/target without migration, pruning, stopping services or host changes.
+const MISSING_CURRENT: &str = "existing installation is missing current; restore the trusted active release pointer before activation";
+
+/// Install the selected product/target without migrating state or restarting services.
+/// A missing current pointer is allowed only for a first install with an empty inventory.
 pub fn install(
     bundle: &Path,
     home: &Path,
@@ -385,18 +459,28 @@ pub fn install(
     let schema = options.current_state_schema;
     let manifest = verify(bundle, schema)?;
     require_installation_identity(&manifest, options)?;
-    let (base, _lock) = layout(home, true)?;
-    let destination = base.join("releases").join(&manifest.version);
-    if fs::symlink_metadata(&destination).is_ok() {
+    let (base, _lock) = layout(home, true, options.recreate_missing_lock)?;
+    let releases = base.join("releases");
+    let fresh = match fs::symlink_metadata(base.join("current")) {
+        Ok(_) => false,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            if fs::read_dir(&releases)?.next().transpose()?.is_some() {
+                return Err(MISSING_CURRENT.into());
+            }
+            true
+        }
+        Err(e) => return Err(e.into()),
+    };
+    let destination = releases.join(&manifest.version);
+    if entry_exists(&destination)? {
         if verify(&destination, schema)? != manifest {
             return Err("immutable version already exists with different bytes or metadata".into());
         }
     } else {
-        let stage = base.join(format!(".install-{}", std::process::id()));
-        fs::create_dir(&stage)?;
+        let stage = tempfile::tempdir_in(&base)?;
         let executable = copy_new(
             &bundle.join(&manifest.binary),
-            &stage.join(&manifest.binary),
+            &stage.path().join(&manifest.binary),
             0o755,
             MAX_BINARY_BYTES,
         )?;
@@ -407,19 +491,31 @@ pub fn install(
         )?;
         copy_new(
             &bundle.join("release-manifest.json"),
-            &stage.join("release-manifest.json"),
+            &stage.path().join("release-manifest.json"),
             0o600,
             MAX_MANIFEST_BYTES,
         )?;
-        if verify(&stage, schema)? != manifest {
+        if verify(stage.path(), schema)? != manifest {
             return Err("bundle changed during staging".into());
         }
-        fs::rename(stage, &destination)?;
+        fs::rename(stage.path(), &destination)?;
     }
-    activate(&base, &manifest, bin_dir, options)?;
+    if let Err(error) = activate(&base, &manifest, bin_dir, options, fresh) {
+        if fresh
+            && let Err(missing) = base.join("current").symlink_metadata()
+            && missing.kind() == std::io::ErrorKind::NotFound
+            && let Err(cleanup) = fs::remove_dir_all(&destination)
+        {
+            return Err(format!(
+                "activation failed: {error}; could not remove inactive first release: {cleanup}"
+            )
+            .into());
+        }
+        return Err(error);
+    }
     Ok(manifest)
 }
-/// Activate a retained version only for the selected product/target and compatible state profile.
+/// Activate a retained executable for the selected identity and an intact, compatible current release.
 pub fn use_version(
     home: &Path,
     bin_dir: &Path,
@@ -429,7 +525,7 @@ pub fn use_version(
     if !component(version) {
         return Err("invalid version component".into());
     }
-    let (base, _lock) = layout(home, false)?;
+    let (base, _lock) = layout(home, false, options.recreate_missing_lock)?;
     let manifest = verify(
         &base.join("releases").join(version),
         options.current_state_schema,
@@ -438,9 +534,9 @@ pub fn use_version(
     if manifest.version != version {
         return Err("retained path does not match its release manifest".into());
     }
-    activate(&base, &manifest, bin_dir, options)?;
+    activate(&base, &manifest, bin_dir, options, false)?;
     Ok(manifest)
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests;

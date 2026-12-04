@@ -5,12 +5,14 @@ use super::*;
 const POOL: InstallOptions<'_> = InstallOptions {
     product: "agent-test",
     target: "aarch64-apple-darwin",
-    current_state_schema: 15,
+    current_state_schema: 23,
     respect_executable_umask: true,
+    recreate_missing_lock: false,
 };
 const SCHEMA_ONE: InstallOptions<'_> = InstallOptions {
     current_state_schema: 1,
     respect_executable_umask: false,
+    recreate_missing_lock: true,
     ..POOL
 };
 
@@ -24,6 +26,7 @@ fn install(bundle: &Path, home: &Path, bin_dir: &Path) -> Result<Manifest> {
     super::install(bundle, home, bin_dir, POOL)
 }
 /// Selects retained versions within the same fixture product and target.
+#[cfg(unix)]
 fn use_version(home: &Path, bin_dir: &Path, version: &str) -> Result<Manifest> {
     super::use_version(home, bin_dir, version, POOL)
 }
@@ -286,6 +289,28 @@ fn missing_existing_install_lock_is_not_recreated() {
     assert_eq!(fs::read_link(base.join("current")).unwrap(), current);
     assert_eq!(fs::read(bin.join("agent-test")).unwrap(), launcher);
 }
+
+/// Recovery leaves unrelated lock path entries in place.
+#[cfg(unix)]
+#[test]
+fn lock_recovery_refuses_directory_and_dangling_symlink() {
+    use std::os::unix::fs::symlink;
+    let t = tempfile::tempdir().unwrap();
+    let home = t.path().join("home");
+    let bin = t.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    let bundle = fixture(t.path(), "0.1.0", 1);
+    super::install(&bundle, &home, &bin, SCHEMA_ONE).unwrap();
+    let lock = home.join("standalone/install.lock");
+    fs::remove_file(&lock).unwrap();
+    fs::create_dir(&lock).unwrap();
+    assert!(super::install(&bundle, &home, &bin, SCHEMA_ONE).is_err());
+    assert!(lock.is_dir());
+    fs::remove_dir(&lock).unwrap();
+    symlink("missing", &lock).unwrap();
+    assert!(super::install(&bundle, &home, &bin, SCHEMA_ONE).is_err());
+    assert_eq!(fs::read_link(lock).unwrap(), Path::new("missing"));
+}
 #[test]
 fn tampered_binary_rejected() {
     let t = tempfile::tempdir().unwrap();
@@ -426,8 +451,14 @@ fn unmanaged_launcher_preserved() {
     let bin = t.path().join("bin");
     fs::create_dir(&bin).unwrap();
     fs::write(bin.join("agent-test"), b"mine").unwrap();
-    assert!(install(&b, &t.path().join("home"), &bin).is_err());
+    let home = t.path().join("home");
+    let base = home.join("standalone");
+    assert!(install(&b, &home, &bin).is_err());
     assert_eq!(fs::read(bin.join("agent-test")).unwrap(), b"mine");
+    assert_eq!(fs::read_dir(&base).unwrap().count(), 2);
+    assert_eq!(fs::read_dir(base.join("releases")).unwrap().count(), 0);
+    fs::remove_file(bin.join("agent-test")).unwrap();
+    install(&b, &home, &bin).unwrap();
 }
 
 /// Shared packaging, verification and installation enforce each caller's ceiling.
@@ -449,53 +480,37 @@ fn product_schema_ceilings() {
     assert!(verify(&bundle, schema).is_err());
     assert!(super::install(&bundle, &home, &bin, SCHEMA_ONE).is_err());
     assert!(!home.exists());
-    install(&bundle, &home, &bin).unwrap();
-    assert!(super::use_version(&home, &bin, "0.1.0", SCHEMA_ONE).is_err());
-
-    manifest.state_schema = schema;
-    manifest.version = "0.2.0".into();
-    package(&binary, &output, manifest.clone(), schema).unwrap();
-    assert_eq!(verify(&output, schema).unwrap(), manifest);
-    // The currently active manifest must also pass the selected ceiling.
-    assert!(super::install(&output, &home, &bin, SCHEMA_ONE).is_err());
-    assert_eq!(
-        fs::read_link(home.join("standalone/current")).unwrap(),
-        Path::new("releases/0.1.0")
+    manifest.state_schema = 24;
+    assert!(manifest.validate(POOL.current_state_schema).is_err());
+    assert!(
+        package(
+            &binary,
+            &output,
+            manifest.clone(),
+            POOL.current_state_schema
+        )
+        .is_err()
     );
-}
+    #[cfg(unix)]
+    {
+        install(&bundle, &home, &bin).unwrap();
+        assert!(super::use_version(&home, &bin, "0.1.0", SCHEMA_ONE).is_err());
 
-/// Existing schema-one installs can upgrade and roll back without losing owner state.
-#[test]
-fn schema_one_upgrade_and_rollback() {
-    use std::os::unix::fs::PermissionsExt;
-    let t = tempfile::tempdir().unwrap();
-    let home = t.path().join("home");
-    let bin = t.path().join("bin");
-    let schema = SCHEMA_ONE.current_state_schema;
-    fs::create_dir(&bin).unwrap();
-    for version in ["0.1.0", "0.2.0"] {
-        let bundle = fixture(t.path(), version, schema);
-        let manifest = super::install(&bundle, &home, &bin, SCHEMA_ONE).unwrap();
-        let executable = home
-            .join("standalone/releases")
-            .join(version)
-            .join(manifest.binary);
-        for path in [executable, bin.join(POOL.product)] {
-            assert_eq!(
-                fs::metadata(path).unwrap().permissions().mode() & 0o777,
-                0o755
-            );
-        }
-        if version == "0.1.0" {
-            fs::write(home.join("owner-state"), b"keep").unwrap();
-        }
+        manifest.state_schema = schema;
+        manifest.version = "0.2.0".into();
+        package(&binary, &output, manifest.clone(), schema).unwrap();
+        assert_eq!(verify(&output, schema).unwrap(), manifest);
+        // The currently active manifest must also pass the selected ceiling.
+        assert!(super::install(&output, &home, &bin, SCHEMA_ONE).is_err());
+        assert_eq!(
+            fs::read_link(home.join("standalone/current")).unwrap(),
+            Path::new("releases/0.1.0")
+        );
     }
-    let old = super::use_version(&home, &bin, "0.1.0", SCHEMA_ONE).unwrap();
-    assert_eq!(old.version, "0.1.0");
-    assert_eq!(fs::read(home.join("owner-state")).unwrap(), b"keep");
 }
 
 /// Pool keeps an already restrictive executable mode, while schema-one callers request 0755.
+#[cfg(unix)]
 #[test]
 fn executable_mode_policies() {
     use std::os::unix::fs::PermissionsExt;
@@ -512,4 +527,197 @@ fn executable_mode_policies() {
     )
     .unwrap();
     assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o755);
+}
+
+/// Upgrades and rolls back a legacy release without relying on the new installer to build it.
+#[cfg(unix)]
+fn legacy_upgrade_and_rollback(options: InstallOptions<'_>, lock_mode: u32) {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let t = tempfile::tempdir().unwrap();
+    let home = t.path().join("home");
+    let base = home.join("standalone");
+    let releases = base.join("releases");
+    let bin = t.path().join("bin");
+    for path in [&home, &base, &releases, &bin] {
+        fs::create_dir(path).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let old = fixture(t.path(), "0.1.0", options.current_state_schema);
+    let manifest = verify_pool(&old).unwrap();
+    fs::set_permissions(
+        old.join(&manifest.binary),
+        fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    fs::rename(old, releases.join("0.1.0")).unwrap();
+    symlink("releases/0.1.0", base.join("current")).unwrap();
+    let lock = base.join("install.lock");
+    fs::write(&lock, []).unwrap();
+    fs::set_permissions(&lock, fs::Permissions::from_mode(lock_mode)).unwrap();
+    let launcher = bin.join(options.product);
+    fs::write(
+        &launcher,
+        format!("#!/bin/sh\n# {} managed launcher v1\nset -eu\nbase={}\nrelease=$(readlink \"$base/current\")\nexec \"$base/$release/{}\" \"$@\"\n",
+            options.product, shell_quote(base.to_str().unwrap()), manifest.binary),
+    ).unwrap();
+    fs::set_permissions(launcher, fs::Permissions::from_mode(0o755)).unwrap();
+    fs::write(home.join("owner-state"), b"keep").unwrap();
+
+    let new = fixture(t.path(), "0.2.0", options.current_state_schema);
+    assert_eq!(
+        super::install(&new, &home, &bin, options).unwrap().version,
+        "0.2.0"
+    );
+    assert_eq!(
+        fs::metadata(&lock).unwrap().permissions().mode() & 0o777,
+        lock_mode
+    );
+    if options.recreate_missing_lock {
+        fs::remove_file(&lock).unwrap();
+    }
+    assert_eq!(
+        super::use_version(&home, &bin, "0.1.0", options).unwrap(),
+        manifest
+    );
+    assert!(lock.is_file());
+    assert_eq!(
+        fs::read_link(base.join("current")).unwrap(),
+        Path::new("releases/0.1.0")
+    );
+    assert_eq!(fs::read(home.join("owner-state")).unwrap(), b"keep");
+}
+
+#[cfg(unix)]
+#[test]
+fn legacy_pool_schema_23_upgrade_and_rollback() {
+    legacy_upgrade_and_rollback(POOL, 0o600);
+}
+
+#[cfg(unix)]
+#[test]
+fn legacy_schema_one_upgrade_and_rollback() {
+    legacy_upgrade_and_rollback(SCHEMA_ONE, 0o644);
+}
+
+#[cfg(unix)]
+#[test]
+fn missing_current_blocks_install_and_rollback() {
+    let t = tempfile::tempdir().unwrap();
+    let home = t.path().join("home");
+    let bin = t.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    let old = fixture(t.path(), "0.1.0", 15);
+    install(&old, &home, &bin).unwrap();
+    install(&fixture(t.path(), "0.2.0", 23), &home, &bin).unwrap();
+    let current = home.join("standalone/current");
+    fs::remove_file(&current).unwrap();
+    assert_eq!(
+        use_version(&home, &bin, "0.1.0").unwrap_err().to_string(),
+        MISSING_CURRENT
+    );
+    assert_eq!(
+        install(&old, &home, &bin).unwrap_err().to_string(),
+        MISSING_CURRENT
+    );
+    assert!(!current.exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn nonexecutable_retained_release_cannot_activate() {
+    use std::os::unix::fs::PermissionsExt;
+    let t = tempfile::tempdir().unwrap();
+    let home = t.path().join("home");
+    let bin = t.path().join("bin");
+    fs::create_dir(&bin).unwrap();
+    let old = fixture(t.path(), "0.1.0", 0);
+    let manifest = install(&old, &home, &bin).unwrap();
+    install(&fixture(t.path(), "0.2.0", 0), &home, &bin).unwrap();
+    let base = home.join("standalone");
+    fs::set_permissions(
+        base.join("releases/0.1.0").join(manifest.binary),
+        fs::Permissions::from_mode(0o600),
+    )
+    .unwrap();
+    let expected = "retained executable lacks owner read or execute permission";
+    assert_eq!(
+        use_version(&home, &bin, "0.1.0").unwrap_err().to_string(),
+        expected
+    );
+    assert_eq!(
+        install(&old, &home, &bin).unwrap_err().to_string(),
+        expected
+    );
+    assert_eq!(
+        fs::read_link(base.join("current")).unwrap(),
+        Path::new("releases/0.2.0")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn install_and_rollback_under_umask_077() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+
+    // Set the umask before starting the child test harness so no other test sees it.
+    const CHILD: &str = "DELIVERY_TEST_UMASK_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let status = Command::new("/bin/sh")
+            .args([
+                "-c",
+                "umask 077; exec \"$1\" --exact tests::install_and_rollback_under_umask_077",
+                "sh",
+            ])
+            .arg(std::env::current_exe().unwrap())
+            .env(CHILD, "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    for options in [POOL, SCHEMA_ONE] {
+        let t = tempfile::tempdir().unwrap();
+        // A default ACL can take precedence over the umask. Compare Pool with
+        // the OS creation mode under the same inheritance as the installation.
+        let probe = create_new_file(&t.path().join("mode-probe"), 0o755).unwrap();
+        let mode = if options.respect_executable_umask {
+            probe.metadata().unwrap().permissions().mode() & 0o777
+        } else {
+            0o755
+        };
+        let home = t.path().join("home");
+        let bin = t.path().join("bin");
+        fs::create_dir(&bin).unwrap();
+        for version in ["0.1.0", "0.2.0"] {
+            let bundle = fixture(t.path(), version, options.current_state_schema);
+            let manifest = super::install(&bundle, &home, &bin, options).unwrap();
+            let executable = home
+                .join("standalone/releases")
+                .join(version)
+                .join(manifest.binary);
+            assert_eq!(
+                fs::metadata(executable).unwrap().permissions().mode() & 0o777,
+                mode
+            );
+            assert_eq!(
+                fs::metadata(bin.join(options.product))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                mode
+            );
+        }
+        let old = super::use_version(&home, &bin, "0.1.0", options).unwrap();
+        assert_eq!(old.version, "0.1.0");
+        assert_eq!(
+            fs::metadata(bin.join(options.product))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            mode
+        );
+    }
 }

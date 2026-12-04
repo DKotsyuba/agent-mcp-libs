@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## fs-v0.1.0 — 2026-12-04
+
+First release of `agent-mcp-fs`. Adds descriptor-based private directory checks
+and creation with explicit mode policies, exclusive rename on Linux and macOS,
+synced atomic file writes, bounded reads and effective UID lookup.
+
 ## xtask-v0.1.0 — 2026-12-04
 
 First release of `agent-mcp-xtask`, shared by Pool, Quota, Stats and the service

@@ -145,7 +145,14 @@ pub fn digest(path: &Path) -> Result<(u64, String)> {
         }
         hasher.update(&buffer[..n]);
     }
-    Ok((total, format!("{:x}", hasher.finalize())))
+    let sum = hasher.finalize();
+    // Lowercase hex, one padded pair per byte: the manifest contract since 0.1.0.
+    let mut sha = String::with_capacity(2 * sum.len());
+    for byte in sum {
+        use std::fmt::Write as _;
+        let _ = write!(sha, "{byte:02x}");
+    }
+    Ok((total, sha))
 }
 impl Manifest {
     /// Check fields and reject schemas above the product's supported maximum.

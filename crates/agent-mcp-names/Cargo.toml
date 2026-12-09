@@ -9,7 +9,7 @@ description = "Stable generated display names shared by the agent-mcp services"
 readme = "README.md"
 
 [dependencies]
-sha2 = "0.10"
+sha2 = "0.11"
 
 [lints]
 workspace = true

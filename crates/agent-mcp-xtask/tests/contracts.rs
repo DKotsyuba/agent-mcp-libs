@@ -184,6 +184,62 @@ path = "main.rs"
     Ok(())
 }
 
+/// Parsed manifests keep their shape and typed access: consumers index these values.
+#[test]
+fn project_manifests_parse_to_the_same_values() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    fs::create_dir(dir.path().join("xtask"))?;
+    fs::write(dir.path().join("main.rs"), "fn main() {}\n")?;
+    fs::write(
+        dir.path().join("family.toml"),
+        "product = 'fixture'\n[pool]\nquota = 7\nflags = [\"a\", \"b\"]\n",
+    )?;
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        r#"
+[package]
+name = "fixture"
+version.workspace = true
+[workspace.package]
+version = "1.2.3"
+[workspace.metadata.family]
+release = "pool"
+[[bin]]
+name = "fixture"
+path = "main.rs"
+"#,
+    )?;
+    run(dir.path(), "cargo", &["generate-lockfile", "--offline"])?;
+    let project = Project::load(&dir.path().join("xtask"))?;
+    assert_eq!(project.name, "fixture");
+    assert_eq!(project.version, "1.2.3");
+    assert_eq!(
+        project.manifest["workspace"]["metadata"]["family"]["release"].as_str(),
+        Some("pool")
+    );
+    assert_eq!(
+        project.manifest["package"]["name"].as_str(),
+        Some("fixture")
+    );
+    assert_eq!(project.manifest["bin"][0]["path"].as_str(), Some("main.rs"));
+    assert_eq!(project.family["product"].as_str(), Some("fixture"));
+    assert_eq!(project.family["pool"]["quota"].as_integer(), Some(7));
+    assert_eq!(
+        project.family["pool"]["flags"].as_array().map(|flags| flags
+            .iter()
+            .filter_map(toml::Value::as_str)
+            .collect::<Vec<_>>()),
+        Some(vec!["a", "b"])
+    );
+    assert!(project.manifest.get("missing").is_none());
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        "[package]\nname = \"fixture\"\nversion = broken\n",
+    )?;
+    assert!(Project::load(&dir.path().join("xtask")).is_err());
+    Ok(())
+}
+
 /// A commented-out path attribute cannot satisfy the inclusion check.
 #[test]
 fn checks_test_index_and_autotests() -> Result<()> {

@@ -47,3 +47,9 @@ pub fn read_bounded(reader: impl Read, limit: u64) -> io::Result<Vec<u8>> {
     }
     Ok(bytes)
 }
+
+/// Convert a permission constant to the platform's raw mode type (`u16` on macOS, `u32` on Linux).
+#[allow(clippy::unnecessary_cast)]
+pub(crate) const fn raw_mode(mode: u32) -> rustix::fs::RawMode {
+    mode as rustix::fs::RawMode
+}

@@ -65,6 +65,46 @@ fn verified_bundle() {
         "0.1.0"
     );
 }
+/// Pin the digests of fixed inputs: manifests from earlier releases must keep verifying.
+#[test]
+fn digest_matches_known_sha256_vectors() {
+    let t = tempfile::tempdir().unwrap();
+    for (input, sha) in [
+        (
+            b"".as_slice(),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        ),
+        (
+            b"fixture, not executable".as_slice(),
+            "54e2819b324618ba2c323d25ae4393c142dafe228d88f0ab9a5fec013edc35cf",
+        ),
+        // Exactly one read buffer.
+        (
+            vec![0u8; 65536].as_slice(),
+            "de2f256064a0af797747c2b97505dc0b9f3df0de4f489eac731c23ae9ca9cc31",
+        ),
+        // More than one read buffer, so the hash is chained across reads.
+        (
+            vec![0xff; 131_073].as_slice(),
+            "5636a1cb044bba050975425902c321b0f7fbfdaab709624a2cafa1743d2be519",
+        ),
+    ] {
+        let path = t.path().join("input");
+        fs::write(&path, input).unwrap();
+        let (size, sum) = digest(&path).unwrap();
+        assert_eq!(size, input.len() as u64);
+        assert_eq!(sum, sha);
+        // Byte-wise lowercase hex: 64 characters, no separator or prefix.
+        assert_eq!(sum.len(), 64);
+        assert!(
+            sum.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        );
+        let (size_again, sum_again) = digest(&path).unwrap();
+        assert_eq!((size_again, sum_again), (size, sum));
+    }
+}
+
 /// Staging never follows an already present destination link into another file.
 #[cfg(unix)]
 #[test]

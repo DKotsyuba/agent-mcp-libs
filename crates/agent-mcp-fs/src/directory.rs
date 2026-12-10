@@ -115,7 +115,11 @@ fn open_dir(
         Err(Errno::NOENT) if create => {}
         Err(error) => return Err(error.into()),
     }
-    let created = match mkdirat(parent, name, Mode::from_bits_retain(PRIVATE_MODE)) {
+    let created = match mkdirat(
+        parent,
+        name,
+        Mode::from_bits_retain(crate::raw_mode(PRIVATE_MODE)),
+    ) {
         Ok(()) => true,
         Err(Errno::EXIST) => false,
         Err(error) => return Err(error.into()),

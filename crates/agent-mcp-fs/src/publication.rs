@@ -197,7 +197,7 @@ fn create_temporary<'a>(
             directory,
             &name,
             flags,
-            Mode::from_bits_retain(STAGING_MODE),
+            Mode::from_bits_retain(crate::raw_mode(STAGING_MODE)),
         ) {
             Ok(fd) => {
                 return Ok((

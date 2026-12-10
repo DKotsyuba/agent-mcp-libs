@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Changed
+
+- `agent-mcp-xtask`: `toml` 0.8 → 1.x. Parsed manifests expose the same `toml::Value`
+  structure; consumers index the same keys.
+- `agent-mcp-delivery`, `agent-mcp-names`: `sha2` 0.10 → 0.11. Digests and generated
+  names are unchanged.
+
 ## fs-v0.1.0 — 2026-12-04
 
 First release of `agent-mcp-fs`. Adds descriptor-based private directory checks

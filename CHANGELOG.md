@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Added
+
+- `agent-mcp-xtask`: `upgrade` module with the shared template upgrade plan
+  (`TemplateCommand`, `classify`, `managed`, `render`, `plan`, `report`,
+  `execute`). Read-only; no new dependencies.
+- `agent-mcp-xtask`: `render` substitutes the scaffold's product, repository
+  and environment-prefix tokens for every product. This fixes the product
+  copies, which never substituted the repository and, in Pool and Quota,
+  interleaved it between every character of each scaffold file.
+
 ### Changed
 
 - `agent-mcp-xtask`: `toml` 0.8 → 1.x. Parsed manifests expose the same `toml::Value`

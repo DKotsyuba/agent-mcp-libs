@@ -6,6 +6,8 @@ mod release;
 mod scratch;
 mod tree;
 
+pub mod upgrade;
+
 pub use command::{capture, helper, run, scrub_helper_env, text};
 pub use project::{Project, workspace_has_doctests, workspace_has_features};
 pub use release::{bump_workspace_version, repo_valid, unreleased_heading};

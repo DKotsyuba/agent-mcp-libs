@@ -74,8 +74,42 @@ Surveyed Pool `0f0ea62`, Quota `1a5d206`, Stats `1836293` and template
   matrices and nextest groups.
 - `package`, `prepare`, `publish` and `wait` encode product asset inventories,
   notices, workflow dispatch, remote release operations and verification.
-- `add_tool`, contract commands, and upgrade `classify` and `managed` encode
-  scaffold templates, product contracts and upgrade policy.
+- `add_tool` and contract commands encode scaffold templates and product
+  contracts.
+
+## Template upgrade plans
+
+`agent_mcp_xtask::upgrade` replaces each product's `xtask/src/upgrade.rs`.
+The product keeps its `clap` subcommand, maps it to `TemplateCommand`, calls
+`execute` and prints the returned JSON report:
+
+```rust
+let report = upgrade::execute(&project, match command {
+    Template::Diff { from } => upgrade::TemplateCommand::Diff { from },
+    Template::Upgrade { from, dry_run } => upgrade::TemplateCommand::Upgrade { from, dry_run },
+})?;
+println!("{report}");
+```
+
+`classify`, `managed`, `render`, `plan` and `report` are the pure and
+read-only steps and can be composed without a loaded `Project`. The command
+never writes; `Upgrade --dry-run false` is rejected by `clap` in the product.
+
+`render` substitutes the three scaffold tokens, the same ones the service
+template uses:
+
+| Token | Replaced with | Constant |
+| --- | --- | --- |
+| product package name, `__` + `PRODUCT` + `__` | `Project::name` | `PRODUCT_TOKEN` |
+| owner/repository, `__` + `REPOSITORY` + `__` | `repository` from `family.toml` | `REPOSITORY_TOKEN` |
+| environment prefix, `__` + `ENV_PREFIX` + `__` | upper-cased `Project::name` with `-` as `_` | `ENV_PREFIX_TOKEN` |
+
+The tokens are written in this README in parts and assembled in the crate
+source with `concat!`, because this code was generated from the scaffold: a
+template pass substituted the verbatim tokens inside the product's xtask
+source. That left Pool and Quota with an empty repository pattern, which
+interleaved the repository between every character of every scaffold file, and
+Stats and Worktree with a repository placeholder that could never match.
 
 ## Compatibility
 

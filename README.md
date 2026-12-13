@@ -1,54 +1,60 @@
-# agent-mcp-libs
+# Agent MCP Libraries
 
-Shared libraries for the agent-mcp stack: small, independent Rust crates. Nothing
-is published to a registry; services depend on a crate by git tag. CI only runs
-the checks.
+When independent MCP services copy the same utility code for naming, text formatting, file safety, and updates, small bugs and silent drift multiply. **Agent MCP Libraries** (`agent-mcp-libs`) replaces those copies with five small, independent Rust crates that each service pins by exact Git commit—delivering identical, predictable behavior without pulling in a shared framework.
 
-| Crate | Tag | Purpose |
-| --- | --- | --- |
-| [`agent-mcp-names`](crates/agent-mcp-names) | `names-vX.Y.Z` | Stable generated display names shared by Run, Pool and Bridge |
-| [`agent-mcp-presentation`](crates/agent-mcp-presentation) | `presentation-vX.Y.Z` | Bounded templated MCP text replies shared by Pool, Quota, Stats and the service template |
-| [`agent-mcp-delivery`](crates/agent-mcp-delivery) | `delivery-vX.Y.Z` | Single-binary packaging, integrity verification, installation and rollback for Pool, Quota, Stats and the service template |
-| [`agent-mcp-fs`](crates/agent-mcp-fs) | `fs-vX.Y.Z` | Private directory policies, atomic publication, bounded reads and effective UID lookup |
-| [`agent-mcp-xtask`](crates/agent-mcp-xtask) | `xtask-vX.Y.Z` | Shared workspace discovery, command, gate and release helpers for Pool, Quota, Stats and the service template |
+## What you can do
 
-## Use
+- **Keep agent names consistent** — turn any stable agent ID into the same readable name across every service, or keep an explicit user-chosen label.
+- **Return compact, safe tool replies** — format status, list, and confirmation messages from embedded templates without echoing raw upstream data.
+- **Ship updates and protect private files** — package, verify, install, and roll back single-binary releases and write local state atomically on Unix.
+- **Share repository automation** — run consistent workspace checks, isolated test scratch, and read-only template upgrade diffs across services.
+
+## Quick start
+
+**Prerequisites:** Rust `1.98.1` (pinned in `rust-toolchain.toml`). CI verifies Linux `x86_64`; macOS Unix paths are implemented but currently untested in CI.
+
+Pin the crate you need by commit in your consumer `Cargo.toml` (nothing is published to crates.io):
 
 ```toml
 [dependencies]
 agent-mcp-names = { git = "https://github.com/DKotsyuba/agent-mcp-libs", rev = "e9363cfea62b7930267d64bd30245969fb9a88d7" } # tag names-v0.1.0
-agent-mcp-delivery = { git = "https://github.com/DKotsyuba/agent-mcp-libs", rev = "<commit of delivery-v0.1.0>" } # tag delivery-v0.1.0
-agent-mcp-fs = { git = "https://github.com/DKotsyuba/agent-mcp-libs", rev = "<commit of fs-v0.1.0>" } # tag fs-v0.1.0
-agent-mcp-xtask = { git = "https://github.com/DKotsyuba/agent-mcp-libs", rev = "<commit of xtask-v0.1.0>" } # tag xtask-v0.1.0
 ```
 
-Pin by `rev` (the commit the tag points to) and keep the tag in a comment; consumers
-enforce `required-git-spec = "rev"` in `deny.toml`.
+Use it in your service (the exact tested doctest in `crates/agent-mcp-names/src/lib.rs`):
 
-## Develop
+```rust
+use agent_mcp_names::{display, name};
 
-Rust 1.98.1 (pinned in `rust-toolchain.toml`), `cargo-nextest` and `cargo-deny`
-for the full gate.
+assert_eq!(name("example/claude/default/session"), "Shaded Snow");
+assert_eq!(display(Some("  My Agent  "), "example/claude/default/session"), "My Agent");
+assert_eq!(display(None, "example/claude/default/session"), "Shaded Snow");
+```
+
+Verify the example in a checkout of this repository:
 
 ```sh
-cargo fmt --check
-cargo clippy --all-targets -- -D warnings
-cargo nextest run --no-fail-fast
-cargo test --doc
-RUSTDOCFLAGS=-Dwarnings cargo doc --no-deps
-cargo deny check
+cargo test --locked --doc -p agent-mcp-names
 ```
 
-## Rules
+Expected first result: `cargo test` compiles `agent-mcp-names` and reports `1 passed; 0 failed`.
 
-- Each crate has its own version and is tagged `<crate-short>-vX.Y.Z` on `main`.
-- Compatibility is per crate and stated in its README; the default is: never
-  change an output for an existing input, and any behaviour change is a new major.
-- Dependencies stay minimal and match the versions the stack already uses.
+## How it fits
 
-See [AGENTS.md](AGENTS.md) for how to add a crate and [CHANGELOG.md](CHANGELOG.md)
-for releases.
+When Agent Run starts a worker, Agent Pool assigns it a seat, and Agent Bridge binds its session, all three pass the same agent ID into `agent-mcp-names` so operators see one consistent name everywhere. Each service pins only the crates it needs, keeping builds small and behavior frozen within each crate's major version.
 
-## License
+| Crate | Tag | Benefit | Used by |
+| --- | --- | --- | --- |
+| [`agent-mcp-names`](crates/agent-mcp-names/README.md) | `names-vX.Y.Z` | Generates one repeatable display name per agent across services | Run, Pool, Bridge |
+| [`agent-mcp-presentation`](crates/agent-mcp-presentation/README.md) | `presentation-vX.Y.Z` | Produces compact, bounded text replies from embedded templates | Pool, Quota, Stats, service template |
+| [`agent-mcp-delivery`](crates/agent-mcp-delivery/README.md) | `delivery-vX.Y.Z` | Packages, verifies, installs, and rolls back single-binary releases | Pool, Quota, Stats, service template |
+| [`agent-mcp-fs`](crates/agent-mcp-fs/README.md) | `fs-vX.Y.Z` | Guards private directories and writes local files atomically | Run, Pool, Bridge, Quota, Stats |
+| [`agent-mcp-xtask`](crates/agent-mcp-xtask/README.md) | `xtask-vX.Y.Z` | Shares workspace checks, test scratch, and read-only upgrade plans | Pool, Quota, Stats, service template |
 
-[MIT](LICENSE)
+## Documentation
+
+- [Documentation index](docs/index.md) — map of workspace guides and per-crate READMEs
+- [Architecture and platform support](docs/architecture.md) — trust boundaries, safety invariants, compatibility rules, and Linux/macOS status
+- [Crates and API reference](docs/crates-and-apis.md) — public APIs, pin snippets, consumer examples, and the `render_page` CLI example
+- [Development and releases](docs/development.md) — local setup, verification gates, dependency policy, and tagging workflow
+- [Agent instructions](AGENTS.md) — repository map, checks, workspace rules, and runbooks
+- [Changelog](CHANGELOG.md) and [MIT License](LICENSE)

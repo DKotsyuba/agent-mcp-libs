@@ -11,6 +11,8 @@
   and environment-prefix tokens for every product. This fixes the product
   copies, which never substituted the repository and, in Pool and Quota,
   interleaved it between every character of each scaffold file.
+- CI and the full gate now run `scripts/check-bridge-only.sh`, which refuses
+  tracked code that writes text into an agent session without Agent Bridge.
 
 ### Changed
 

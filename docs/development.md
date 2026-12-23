@@ -38,6 +38,7 @@ cargo nextest run -p agent-mcp-fs --offline --locked -E 'test(private_dir)'
 Run the same sequence executed by `.github/workflows/ci.yml`:
 
 ```sh
+sh scripts/check-bridge-only.sh
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo nextest run --locked --no-fail-fast
@@ -45,6 +46,8 @@ cargo test --locked --doc
 RUSTDOCFLAGS=-Dwarnings cargo doc --locked --no-deps
 cargo deny --locked --workspace check
 ```
+
+`sh scripts/check-bridge-only.sh` refuses tracked code that writes text into an agent session without Agent Bridge; reviewed exceptions live in `bridge-only.allow`.
 
 To exercise the read-only presentation example directly:
 

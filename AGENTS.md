@@ -49,6 +49,7 @@ cargo nextest run -p <crate> --offline --locked -E 'test(<filter>)'
 Requires Rust `1.98.1`, `cargo-nextest` (CI uses `0.9.149`), and `cargo-deny` (CI uses `0.20.2`). Run once at the end of a change:
 
 ```sh
+sh scripts/check-bridge-only.sh
 cargo fmt --check
 cargo clippy --locked --all-targets -- -D warnings
 cargo nextest run --locked --no-fail-fast
@@ -56,6 +57,8 @@ cargo test --locked --doc
 RUSTDOCFLAGS=-Dwarnings cargo doc --locked --no-deps
 cargo deny --locked --workspace check
 ```
+
+`sh scripts/check-bridge-only.sh` refuses tracked code that writes text into an agent session without Agent Bridge; reviewed exceptions live in `bridge-only.allow`.
 
 Note: `.github/workflows/ci.yml` runs exclusively on `ubuntu-24.04` (`Linux:x86_64`). macOS code paths (e.g., `renameatx_np` in `agent-mcp-fs` and Unix launchers in `agent-mcp-delivery`) are not exercised in CI.
 

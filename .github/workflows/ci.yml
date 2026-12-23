@@ -28,6 +28,7 @@ jobs:
           save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - run: cargo fetch --locked
       - run: cargo fmt --check
+      - run: sh scripts/check-bridge-only.sh
       - run: cargo clippy --locked --all-targets -- -D warnings
       - name: Install cargo-nextest 0.9.149 from the checksum-verified release archive
         run: |

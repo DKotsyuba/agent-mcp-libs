@@ -1,6 +1,6 @@
 # agent-mcp-libs — agent instructions
 
-Library-only Cargo workspace (`resolver = "3"`, edition `2024`, Rust `1.98.1`) of five small, independent crates shared by the `agent-mcp` stack. No service binaries, no packaging, and no crates.io publishing: services depend on each crate by immutable Git `rev` pinned to tag `<crate-short>-vX.Y.Z`, and CI only runs the checks.
+Library-only Cargo workspace (`resolver = "3"`, edition `2024`, Rust `1.101.0`) of five small, independent crates shared by the `agent-mcp` stack. No service binaries, no packaging, and no crates.io publishing: services depend on each crate by immutable Git `rev` pinned to tag `<crate-short>-vX.Y.Z`, and CI only runs the checks.
 
 Runtime and tooling are Rust; Bash is glue only. No Python or Node tooling.
 
@@ -13,7 +13,7 @@ This repository is a library workspace and has no `.family/family.toml` or `fami
 | Path | Role |
 | --- | --- |
 | `Cargo.toml`, `Cargo.lock` | Workspace members, shared edition/MSRV/license, strict `[workspace.lints]`, fast dev profiles |
-| `rust-toolchain.toml` | Pinned Rust `1.98.1` (`minimal` profile, `rustfmt`, `clippy`) |
+| `rust-toolchain.toml` | Pinned Rust `1.101.0` (`minimal` profile, `rustfmt`, `clippy`) |
 | `deny.toml` | License allowlist, yanked/wildcard bans, crates.io-only source policy |
 | `.config/nextest.toml` | `fail-fast = false`, 60 s slow-test warning, 10-period termination |
 | `.github/workflows/ci.yml` | Canonical Linux `x86_64` verification (`check` and `dependencies` jobs) |
@@ -46,7 +46,7 @@ cargo nextest run -p <crate> --offline --locked -E 'test(<filter>)'
 
 ### Full gate (matches CI)
 
-Requires Rust `1.98.1`, `cargo-nextest` (CI uses `0.9.149`), and `cargo-deny` (CI uses `0.20.2`). Run once at the end of a change:
+Requires Rust `1.101.0`, `cargo-nextest` (CI uses `0.9.149`), and `cargo-deny` (CI uses `0.20.2`). Run once at the end of a change:
 
 ```sh
 sh scripts/check-bridge-only.sh

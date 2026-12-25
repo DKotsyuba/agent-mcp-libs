@@ -16,6 +16,8 @@
 
 ### Changed
 
+- Rust 1.101.0 builds and checks the project. New dependency releases are resolved only
+  after they are a week old. Unused dependencies fail the lint check.
 - `agent-mcp-xtask`: `toml` 0.8 → 1.x. Parsed manifests expose the same `toml::Value`
   structure; consumers index the same keys.
 - `agent-mcp-delivery`, `agent-mcp-names`: `sha2` 0.10 → 0.11. Digests and generated

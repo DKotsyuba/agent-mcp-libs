@@ -8,11 +8,11 @@ This guide covers local setup, verification gates, dependency rules, and per-cra
 
 CI (`.github/workflows/ci.yml`) runs on `ubuntu-24.04` (`Linux:x86_64`) with:
 
-- **Rust `1.98.1`** (edition `2024`, pinned in `rust-toolchain.toml` with `rustfmt` and `clippy` components)
+- **Rust `1.101.0`** (edition `2024`, pinned in `rust-toolchain.toml` with `rustfmt` and `clippy` components)
 - **`cargo-nextest`** (CI pins `0.9.149`)
 - **`cargo-deny`** (CI pins `0.20.2`)
 
-With `rustup`, entering the repository automatically selects `1.98.1` via `rust-toolchain.toml`.
+With `rustup`, entering the repository automatically selects `1.101.0` via `rust-toolchain.toml`.
 
 ### Untested in CI: macOS (`arm64` / `x86_64`)
 

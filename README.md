@@ -11,7 +11,7 @@ When independent MCP services copy the same utility code for naming, text format
 
 ## Quick start
 
-**Prerequisites:** Rust `1.98.1` (pinned in `rust-toolchain.toml`). CI verifies Linux `x86_64`; macOS Unix paths are implemented but currently untested in CI.
+**Prerequisites:** Rust `1.101.0` (pinned in `rust-toolchain.toml`). CI verifies Linux `x86_64`; macOS Unix paths are implemented but currently untested in CI.
 
 Pin the crate you need by commit in your consumer `Cargo.toml` (nothing is published to crates.io):
 
